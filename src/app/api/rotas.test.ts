@@ -73,7 +73,7 @@ describe("POST /api/agente", () => {
     sim.create.mockResolvedValueOnce({ stop_reason: "end_turn", model: "m", content: [{ type: "text", text: "A receita foi de R$ 123.456." }] });
     const { d } = await rota(pedir(pergunta()));
     if (!d.ok) throw new Error(d.erro);
-    expect(d.conferencia.semFonte).toEqual(["123.456"]);
+    expect(d.conferencia.semFonte).toEqual(["R$ 123.456"]);
   });
 
   it("devolve o erro da consulta ao modelo em vez de quebrar", async () => {
@@ -124,6 +124,33 @@ describe("POST /api/agente", () => {
     expect(r.status).toBe(status);
     expect(d.ok).toBe(false);
     expect(sim.create).not.toHaveBeenCalled();
+  });
+
+  it("o histórico vai ao modelo sem os códigos de fonte antigos e aceita resposta longa", async () => {
+    sim.create.mockResolvedValueOnce({ stop_reason: "end_turn", model: "m", content: [{ type: "text", text: "Sem números." }] });
+    const longa = `A receita foi de R$ 107.781 [A1] e caiu [A1, A2]. ${"x".repeat(5000)}`;
+    const { r } = await rota(
+      pedir({ mensagens: [{ papel: "usuario", texto: "E a receita?" }, { papel: "agente", texto: longa }, { papel: "usuario", texto: "E a margem?" }] }),
+    );
+    expect(r.status).toBe(200);
+    const enviado = sim.create.mock.calls[0][0].messages[1].content as string;
+    expect(enviado).not.toMatch(/\[A\d/);
+    expect(enviado).toContain("R$ 107.781 e caiu.");
+  });
+
+  it("número que o usuário digitou na pergunta pode ser repetido na resposta", async () => {
+    sim.create.mockResolvedValueOnce({ stop_reason: "end_turn", model: "m", content: [{ type: "text", text: "Com 10% de desconto no ALV600 não há dado suficiente." }] });
+    const { d } = await rota(pedir(pergunta("Vale dar 10% no ALV600?")));
+    if (!d.ok) throw new Error(d.erro);
+    expect(d.conferencia.semFonte).toEqual([]);
+  });
+
+  it("recusa histórico fora de ordem antes de gastar a cota", async () => {
+    sim.limite = new Limite({ porChave: 1, janelaMs: 60_000, totalDia: 10 });
+    const { r } = await rota(pedir({ mensagens: [{ papel: "usuario", texto: "a" }, { papel: "usuario", texto: "b" }] }));
+    expect(r.status).toBe(400);
+    sim.create.mockResolvedValue({ stop_reason: "end_turn", model: "m", content: [{ type: "text", text: "Sem números." }] });
+    expect((await rota(pedir(pergunta()))).r.status).toBe(200);
   });
 
   it("aplica o limite de uso e informa quando tentar de novo", async () => {
@@ -207,6 +234,25 @@ describe("POST /api/briefing", () => {
     expect(d1.modo).toBe("regras");
     expect(d2.modo).toBe("regras");
     expect(sim.parse).toHaveBeenCalledTimes(1);
+  });
+
+  it("recusa do modelo não fica guardada: depois da espera, tenta de novo", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    sim.parse.mockResolvedValueOnce({ stop_reason: "refusal", parsed_output: null }).mockResolvedValueOnce(saida((f) => `Fechou em {{${f[0]}}}.`));
+    const { POST } = await import("./briefing/route");
+    expect(((await (await POST(pedido())).json()) as RespostaBriefing).modo).toBe("regras");
+    vi.advanceTimersByTime(61_000);
+    expect(((await (await POST(pedido())).json()) as RespostaBriefing).modo).toBe("ia");
+    vi.useRealTimers();
+  });
+
+  it("descarta manchete com número ou marcador", async () => {
+    const com = saida((f) => `Fechou em {{${f[0]}}}.`);
+    com.parsed_output.manchete = "Leste perde 26% e ruptura em {{F1}}";
+    sim.parse.mockResolvedValueOnce(com);
+    const { d } = await rota();
+    if (d.modo !== "ia") throw new Error(d.motivo);
+    expect(d.manchete).toBe("");
   });
 
   it("recusa outro site e funciona sem chave", async () => {

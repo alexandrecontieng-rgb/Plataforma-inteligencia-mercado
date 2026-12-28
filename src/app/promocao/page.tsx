@@ -7,7 +7,7 @@ import { Numero } from "@/components/Prova";
 import { Segmentado } from "@/components/Segmentado";
 import { CANAIS, ZONAS, base, type Canal, type Zona } from "@/lib/dados";
 import { formatar } from "@/lib/fatos";
-import { PREMISSAS_PADRAO, simularPromo, type EntradaPromo, type ResultadoPromo } from "@/lib/promo";
+import { PREMISSAS_PADRAO, curvaDesconto, simularPromo, verbaDeEmpate, type EntradaPromo, type ResultadoPromo } from "@/lib/promo";
 
 const ETAPAS = ["Produto e praça", "Desconto", "Resultado", "Plano"] as const;
 
@@ -136,7 +136,7 @@ export default function PaginaPromocao() {
         </Etapa>
       )}
 
-      {etapa === 2 && <Resultado ref={titulo} r={r} e={e} />}
+      {etapa === 2 && <Resultado ref={titulo} r={r} e={e} aoMudar={mudar} />}
 
       {etapa === 3 && <Plano ref={titulo} r={r} e={e} nomeSku={sku.nome} />}
 
@@ -188,10 +188,95 @@ function Regua(p: { rotulo: string; valor: number; min: number; max: number; pas
   );
 }
 
-function Resultado({ r, e, ref }: { r: ResultadoPromo; e: EntradaPromo; ref: React.Ref<HTMLHeadingElement> }) {
+/** Resultado em margem para cada desconto possível, com o desconto atual e o de maior resultado marcados. */
+function CurvaDesconto({ e, aoEscolher }: { e: EntradaPromo; aoEscolher: (p: Partial<EntradaPromo>) => void }) {
+  const { pontos, melhor } = useMemo(() => curvaDesconto(e), [e]);
+  const L = 640;
+  const A = 190;
+  const m = { cima: 26, baixo: 28, lado: 8 };
+  const valores = pontos.map((p) => p.resultado);
+  const max = Math.max(0, ...valores);
+  const min = Math.min(0, ...valores);
+  const x = (d: number) => m.lado + ((d * 100 - 1) / 29) * (L - 2 * m.lado);
+  const y = (v: number) => m.cima + ((max - v) / (max - min || 1)) * (A - m.cima - m.baixo);
+  const caminho = (ps: typeof pontos) => ps.map((p, i) => `${i ? "L" : "M"}${x(p.desconto).toFixed(1)} ${y(p.resultado).toFixed(1)}`).join(" ");
+  const ultimoViavel = pontos.findLastIndex((p) => p.viavel);
+  const atual = pontos.find((p) => Math.abs(p.desconto - e.desconto) < 0.001);
+  const pct = (d: number) => `${Math.round(d * 100)}%`;
+  const jaEhOMelhor = melhor && atual && melhor.desconto === atual.desconto;
+  // Sem desconto que pague, a saída é negociar verba: quanto a indústria precisa bancar para empatar.
+  const empate = useMemo(() => (melhor ? null : verbaDeEmpate(e)), [e, melhor]);
+  // Arredonda para cima, no passo da régua de verba, para a simulação sair no positivo.
+  const verbaSugerida = empate === null ? null : Math.min(1, Math.ceil(empate * 20 + 1e-9) / 20);
+
+  return (
+    <>
+      <svg
+        className="curva"
+        viewBox={`0 0 ${L} ${A}`}
+        role="img"
+        aria-label={
+          melhor
+            ? `Resultado em margem para descontos de 1% a 30%. O maior resultado vem com ${pct(melhor.desconto)} de desconto; o desconto atual é ${pct(e.desconto)}.`
+            : `Resultado em margem para descontos de 1% a 30%. Nenhum desconto dá resultado positivo neste recorte.`
+        }
+      >
+        <line className="curva-eixo" x1={m.lado} x2={L - m.lado} y1={y(0)} y2={y(0)} />
+        <text x={L - m.lado} y={y(0) - 6} textAnchor="end">Empate</text>
+        <path className="curva-linha" d={caminho(pontos.slice(0, ultimoViavel + 1))} />
+        {ultimoViavel < pontos.length - 1 && <path className="curva-linha curva-inviavel" d={caminho(pontos.slice(Math.max(0, ultimoViavel)))} />}
+        {melhor && !jaEhOMelhor && (
+          <g>
+            <circle cx={x(melhor.desconto)} cy={y(melhor.resultado)} r="5" fill="var(--superficie)" stroke="var(--acento)" strokeWidth="2" />
+            <text className="curva-rotulo" x={x(melhor.desconto)} y={y(melhor.resultado) - 12} textAnchor="middle">
+              Melhor: {pct(melhor.desconto)}
+            </text>
+          </g>
+        )}
+        {atual && (
+          <g>
+            <circle cx={x(atual.desconto)} cy={y(atual.resultado)} r="6" fill="var(--acento)" stroke="var(--superficie)" strokeWidth="2" />
+            <text className="curva-rotulo" x={x(atual.desconto)} y={y(atual.resultado) + (atual.resultado < 0 ? 22 : -12)} textAnchor="middle">
+              {jaEhOMelhor ? `Atual e melhor: ${pct(atual.desconto)}` : `Atual: ${pct(atual.desconto)}`}
+            </text>
+          </g>
+        )}
+        {[1, 10, 20, 30].map((d) => (
+          <text key={d} x={x(d / 100)} y={A - 6} textAnchor={d === 1 ? "start" : d === 30 ? "end" : "middle"}>
+            {d}%
+          </text>
+        ))}
+      </svg>
+      <p className="curva-acao">
+        {!melhor && verbaSugerida === null && "Neste recorte nenhum desconto dá resultado positivo, nem com a indústria bancando todo o desconto."}
+        {!melhor && verbaSugerida !== null && (
+          <>
+            Com {pct(e.verba)} de verba nenhum desconto paga. Para {pct(e.desconto)} de desconto empatar, a indústria precisa bancar ao menos {pct(verbaSugerida)}.
+            <button type="button" className="botao botao-secundario" onClick={() => aoEscolher({ verba: verbaSugerida })}>
+              Simular com {pct(verbaSugerida)} de verba
+            </button>
+          </>
+        )}
+        {melhor && jaEhOMelhor && "Este é o desconto de maior resultado para este recorte."}
+        {melhor && !jaEhOMelhor && (
+          <>
+            O resultado é maior com {pct(melhor.desconto)} de desconto.
+            <button type="button" className="botao botao-secundario" onClick={() => aoEscolher({ desconto: melhor.desconto })}>
+              Simular com {pct(melhor.desconto)}
+            </button>
+          </>
+        )}
+      </p>
+      {ultimoViavel < pontos.length - 1 && <p className="nota">No trecho tracejado o preço efetivo fica abaixo do custo.</p>}
+    </>
+  );
+}
+
+function Resultado({ r, e, ref, aoMudar }: { r: ResultadoPromo; e: EntradaPromo; ref: React.Ref<HTMLHeadingElement>; aoMudar: (p: Partial<EntradaPromo>) => void }) {
   const paga = r.resultado > 0;
   const [, ganho, empate, resultado] = r.fatos;
-  const teto = Math.max(r.ganhoVolume, r.ganhoNecessario, 0.01);
+  const empata = Number.isFinite(r.ganhoNecessario);
+  const teto = Math.max(r.ganhoVolume, empata ? r.ganhoNecessario : 0, 0.01);
   return (
     <Etapa ref={ref} titulo={paga ? "A promoção se paga" : "A promoção não se paga"} apoio={`Resultado em margem bruta nas ${e.semanas} ${e.semanas === 1 ? "semana" : "semanas"}, contra não fazer nada.`}>
       <p className={`numero-grande ${paga ? "tom-bom" : "tom-ruim"}`}>
@@ -202,17 +287,17 @@ function Resultado({ r, e, ref }: { r: ResultadoPromo; e: EntradaPromo; ref: Rea
       </p>
 
       <h2>O volume que vem contra o volume que precisa vir</h2>
-      <div className="comparacao" role="img" aria-label={`Ganho de volume esperado ${formatar(r.ganhoVolume, "pct")}; necessário para empatar ${formatar(r.ganhoNecessario, "pct")}.`}>
+      <div className="comparacao" role="img" aria-label={`Ganho de volume esperado ${formatar(r.ganhoVolume, "pct")}; ${empata ? `necessário para empatar ${formatar(r.ganhoNecessario, "pct")}` : "nenhum ganho de volume empata"}.`}>
         {[
           { rotulo: "Esperado", v: r.ganhoVolume, fato: ganho, classe: "" },
           { rotulo: "Para empatar", v: r.ganhoNecessario, fato: empate, classe: "neutra" },
         ].map((c) => (
           <div key={c.rotulo} className="coluna">
             <span className="coluna-valor">
-              <Numero fato={c.fato}>{formatar(c.v, "pct", { sinal: true })}</Numero>
+              {Number.isFinite(c.v) ? <Numero fato={c.fato}>{formatar(c.v, "pct", { sinal: true })}</Numero> : "Não empata"}
             </span>
             <span className="coluna-trilho">
-              <span className={`coluna-fio ${c.classe}`} style={{ height: `${Math.max(2, (c.v / teto) * 100)}%` }} />
+              <span className={`coluna-fio ${c.classe}`} style={{ height: `${Number.isFinite(c.v) ? Math.max(2, (c.v / teto) * 100) : 100}%` }} />
             </span>
             <span className="coluna-rotulo">{c.rotulo}</span>
           </div>
@@ -229,6 +314,9 @@ function Resultado({ r, e, ref }: { r: ResultadoPromo; e: EntradaPromo; ref: Rea
       <p className="nota">
         Margem sem promoção {formatar(r.margemSem, "BRL")}; com promoção {formatar(r.margemCom, "BRL")}.
       </p>
+
+      <h2>Qual desconto paga mais?</h2>
+      <CurvaDesconto e={e} aoEscolher={aoMudar} />
 
       <h2>E se a elasticidade for outra?</h2>
       <table className="tabela">
@@ -262,7 +350,7 @@ function Plano({ r, e, nomeSku, ref }: { r: ResultadoPromo; e: EntradaPromo; nom
     `Praça: ${e.zonas.join(", ")}${e.canal ? `, canal ${e.canal}` : ""}`,
     `Mecânica: ${formatar(e.desconto, "pct")} de desconto por ${e.semanas} ${e.semanas === 1 ? "semana" : "semanas"}, com ${formatar(e.verba, "pct")} do desconto pago pela indústria`,
     `Linha de base: ${formatar(r.linhaDeBase.volumeSemana, "cx")} por semana em ${r.linhaDeBase.pdvs} PDVs (${r.linhaDeBase.semanasUsadas})`,
-    `Ganho de volume esperado: ${formatar(r.ganhoVolume, "pct", { sinal: true })} (necessário para empatar: ${formatar(r.ganhoNecessario, "pct", { sinal: true })})`,
+    `Ganho de volume esperado: ${formatar(r.ganhoVolume, "pct", { sinal: true })} (necessário para empatar: ${Number.isFinite(r.ganhoNecessario) ? formatar(r.ganhoNecessario, "pct", { sinal: true }) : "nenhum ganho empata"})`,
     `Investimento do distribuidor: ${formatar(r.investimento, "BRL")}`,
     `Resultado em margem: ${formatar(r.resultado, "BRL", { sinal: true })}`,
     `Confiança: ${r.confianca.nivel} (${r.confianca.motivo})`,

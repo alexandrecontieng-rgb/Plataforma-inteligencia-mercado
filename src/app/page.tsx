@@ -2,8 +2,10 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { Carteira } from "@/components/Carteira";
 import { Confianca } from "@/components/Confianca";
 import { Delta } from "@/components/Delta";
+import { MetaDoMes } from "@/components/MetaDoMes";
 import { Numero, TextoComProva } from "@/components/Prova";
 import { Segmentado } from "@/components/Segmentado";
 import { formatar, formatarVariacao } from "@/lib/fatos";
@@ -77,6 +79,8 @@ export default function PaginaBriefing() {
         })}
       </section>
 
+      <MetaDoMes />
+
       <section aria-labelledby="sinais-titulo" className="bloco">
         <div className="bloco-topo">
           <h2 id="sinais-titulo">{b.sinais.length} pontos para hoje</h2>
@@ -139,6 +143,8 @@ export default function PaginaBriefing() {
           })}
         </ol>
       </section>
+
+      <Carteira />
     </div>
   );
 }

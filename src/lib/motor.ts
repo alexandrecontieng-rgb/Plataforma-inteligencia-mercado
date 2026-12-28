@@ -1,6 +1,6 @@
 /**
- * Motor de cálculo. Funções puras sobre a base: nenhum número exibido no
- * portal nasce fora deste arquivo (ou de promo.ts, que usa este).
+ * Motor de cálculo. Funções puras sobre a base: toda soma exibida no
+ * portal sai das somas deste arquivo; os módulos de regra (sinais, promo, metas, carteira) só as combinam.
  */
 import { base, SEMANAS, ZONAS, type Canal, type Categoria, type Zona } from "./dados";
 
@@ -183,7 +183,24 @@ function chave(dim: Dimensao, pdv: number, sku: number): string {
 }
 
 /**
- * Passada única pela base. Agrupa por uma função de chave e devolve as somas
+ * A base nasce ordenada por semana. Este índice guarda onde cada semana começa,
+ * para que uma consulta de uma semana leia só as linhas dela e não a base inteira.
+ */
+let inicioDaSemana: number[] | null = null;
+function faixa(de: number, ate: number): [number, number] {
+  const { linhas } = base();
+  if (!inicioDaSemana) {
+    inicioDaSemana = new Array<number>(SEMANAS + 2).fill(linhas.length);
+    for (let i = linhas.length - 1; i >= 0; i--) inicioDaSemana[linhas[i].semana] = i;
+    for (let s = SEMANAS; s >= 1; s--) inicioDaSemana[s] = Math.min(inicioDaSemana[s], inicioDaSemana[s + 1]);
+  }
+  const a = Math.max(1, de);
+  const z = Math.min(SEMANAS, ate);
+  return a > z ? [0, 0] : [inicioDaSemana[a], inicioDaSemana[z + 1]];
+}
+
+/**
+ * Passada única pelo intervalo. Agrupa por uma função de chave e devolve as somas
  * de cada grupo. Todas as consultas do portal passam por aqui.
  */
 function agrupar(
@@ -194,8 +211,9 @@ function agrupar(
 ): Map<string, Soma> {
   const b = base();
   const acc = new Map<string, ReturnType<typeof vazio>>();
-  for (const l of b.linhas) {
-    if (l.semana < de || l.semana > ate) continue;
+  const [ini, fim] = faixa(de, ate);
+  for (let i = ini; i < fim; i++) {
+    const l = b.linhas[i];
     const pdv = b.pdvs[l.pdv];
     const sku = b.skus[l.sku];
     if (f.zona && pdv.zona !== f.zona) continue;

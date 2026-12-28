@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { SEMANAS, ZONAS, base } from "./dados";
-import { confiancaDe, fatoMetrica, formatar } from "./fatos";
+import { confiancaDe, destaqueDe, fatoMetrica, formatar } from "./fatos";
 import { METRICAS, porDimensao, serieSemanal, somar } from "./motor";
 
 describe("base fictícia", () => {
   it("é determinística: gera sempre o mesmo total", () => {
     const b = base();
-    expect(b.linhas.length).toBe(41889);
-    expect(Math.round(somar({}, SEMANAS, SEMANAS).receita)).toBe(762189);
+    expect(b.linhas.length).toBe(41778);
+    expect(Math.round(somar({}, SEMANAS, SEMANAS).receita)).toBe(748285);
   });
 
   it("não repete nome de PDV", () => {
@@ -54,11 +54,20 @@ describe("fatos e confiança", () => {
     expect(f.variacao!.delta).toBeCloseTo(f.valor - f.variacao!.anterior, 10);
   });
 
-  it("vale a pior das duas respostas", () => {
-    expect(confiancaDe(40, 2.5).nivel).toBe("alta");
-    expect(confiancaDe(40, 0.3).nivel).toBe("baixa");
-    expect(confiancaDe(8, 3).nivel).toBe("baixa");
-    expect(confiancaDe(20, 2.5).nivel).toBe("média");
+  it("confiança no valor depende só da amostra; destaque, só da variação", () => {
+    expect(confiancaDe(40).nivel).toBe("alta");
+    expect(confiancaDe(8).nivel).toBe("média");
+    expect(confiancaDe(3).nivel).toBe("baixa");
+    expect(destaqueDe(-2.5, 12).nivel).toBe("alta");
+    expect(destaqueDe(0.3, 12).nivel).toBe("baixa");
+    // Com menos de 4 semanas de histórico não dá para falar em padrão.
+    expect(destaqueDe(5, 2).nivel).toBe("baixa");
+  });
+
+  it("um indicador estável continua confiável", () => {
+    const f = fatoMetrica("T", "receita", {});
+    expect(f.confianca.nivel).toBe("alta");
+    expect(f.variacao?.destaque).toBeDefined();
   });
 
   it("formata em português, com sinal tipográfico", () => {

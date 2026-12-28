@@ -2,10 +2,10 @@ import { z } from "zod";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { MODELO, claude, limiteDoModelo, reserva, temChave } from "@/lib/ia";
 import { ipDe, json, mesmaOrigem } from "@/lib/protecao";
-import { formatar, formatarVariacao } from "@/lib/fatos";
+import { resumir } from "@/lib/ferramentas";
 import { montarBriefing } from "@/lib/sinais";
 import type { RespostaBriefing, SinalRedigido } from "@/lib/tipos-api";
-import { verificarTexto } from "@/lib/verificador";
+import { semNumeros, verificarTexto } from "@/lib/verificador";
 
 const Saida = z.object({
   manchete: z.string().describe("Uma frase, sem números, com o que mais importa hoje."),
@@ -29,7 +29,7 @@ Como citar números. Você nunca escreve um algarismo. No lugar de cada número 
 Isso existe porque cada número na tela abre a sua prova de cálculo; um número digitado não teria prova e seria descartado.
 Use apenas os fatos listados no próprio sinal. Nomes de produto como "Alvorada Pilsen 600 ml" podem ser escritos por extenso, como aparecem.
 
-Como tratar a confiança. Cada fato traz um nível de confiança. Com confiança baixa, diga que é um indício e não uma conclusão.
+Como tratar a incerteza. Cada fato traz a confiança no valor (tamanho da amostra) e, quando há variação, se ela foge do padrão das semanas anteriores. Com confiança baixa no valor, ou variação dentro do vaivém normal, diga que é um indício e não uma conclusão.
 Não afirme causa que os fatos não mostram: se os fatos mostram que duas coisas aconteceram juntas, diga isso.
 
 Estilo: português do Brasil, direto, frases completas, sem jargão de consultoria, sem listas, sem negrito. Devolva um item para cada sinal recebido, com o mesmo id.`;
@@ -45,15 +45,8 @@ async function gerar(): Promise<RespostaBriefing> {
     sinais: b.sinais.map((s) => ({ id: s.id, tipo: s.tipo, tom: s.tom, titulo: s.titulo, fatos: s.fatos.map(descrever) })),
   };
   function descrever(id: string) {
-    const f = b.fatos[id];
-    return {
-      id,
-      o_que_e: f.titulo,
-      valor: formatar(f.valor, f.unidade),
-      variacao: f.variacao ? `${formatarVariacao(f)} (antes: ${formatar(f.variacao.anterior, f.unidade)})` : undefined,
-      periodo: f.periodo,
-      confianca: `${f.confianca.nivel}: ${f.confianca.motivo}`,
-    };
+    const { fonte, ...resto } = resumir(b.fatos[id]);
+    return { id: fonte, ...resto };
   }
 
   const r = await claude().beta.messages.parse({
@@ -64,9 +57,8 @@ async function gerar(): Promise<RespostaBriefing> {
     output_config: { effort: "low", format: zodOutputFormat(Saida) },
     messages: [{ role: "user", content: JSON.stringify(entrada, null, 1) }],
   });
-  if (r.stop_reason !== "end_turn" || !r.parsed_output) {
-    return { modo: "regras", motivo: `O modelo não devolveu um texto utilizável (${r.stop_reason}).` };
-  }
+  // Recusa, corte por tamanho ou saída fora do esquema: trata como falha, para tentar de novo depois da espera.
+  if (r.stop_reason !== "end_turn" || !r.parsed_output) throw new Error(`saída inutilizável (${r.stop_reason})`);
 
   const porId = new Map(r.parsed_output.sinais.map((s) => [s.id, s]));
   const sinais: SinalRedigido[] = b.sinais.map((s) => {
@@ -87,7 +79,8 @@ async function gerar(): Promise<RespostaBriefing> {
     return { id: s.id, texto: ia.texto, acao: ia.acao, origem: "ia" };
   });
 
-  const manchete = verificarTexto(r.parsed_output.manchete, b.fatos).aprovado ? r.parsed_output.manchete : "";
+  // A manchete não tem prova de cálculo, então não pode trazer número nem marcador.
+  const manchete = semNumeros(r.parsed_output.manchete) ? r.parsed_output.manchete.trim().slice(0, 140) : "";
   return { modo: "ia", modelo: r.model, manchete, sinais };
 }
 

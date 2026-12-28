@@ -7,7 +7,7 @@
  */
 import { SEMANAS, ZONAS, base, rotuloSemana, type Zona } from "./dados";
 import { confiancaDe, fatoMetrica, formatar, formatarVariacao, menorNivel, type Fato, type Nivel } from "./fatos";
-import { METRICAS, indicePreco, porDimensao, serieSemanal, somar } from "./motor";
+import { METRICAS, indicePreco, porDimensao, rotuloDe, serieSemanal, somar } from "./motor";
 import { fatoPreco } from "./precos";
 
 export type TipoSinal = "queda" | "margem" | "preço" | "cobertura" | "promoção";
@@ -63,9 +63,11 @@ export function montarBriefing(): Briefing {
     }
     guardar(rec);
     zonasComQueda.add(zona);
+    // Compara todo SKU que vendeu em qualquer das duas semanas: o que sumiu da semana atual também conta.
     const antes = new Map(porDimensao("sku", { zona }, SEMANAS - 1, SEMANAS - 1).map((g) => [g.chave, g.soma.receita]));
-    const pior = porDimensao("sku", { zona }, SEMANAS, SEMANAS)
-      .map((g) => ({ sku: g.chave, rotulo: g.rotulo, delta: g.soma.receita - (antes.get(g.chave) ?? 0) }))
+    const agora = new Map(porDimensao("sku", { zona }, SEMANAS, SEMANAS).map((g) => [g.chave, g.soma.receita]));
+    const pior = [...new Set([...antes.keys(), ...agora.keys()])]
+      .map((sku) => ({ sku, rotulo: rotuloDe("sku", sku), delta: (agora.get(sku) ?? 0) - (antes.get(sku) ?? 0) }))
       .sort((a, c) => a.delta - c.delta)[0];
     const recSku = guardar(fatoMetrica(novoId(), "receita", { zona, sku: pior.sku }));
     const rup = guardar(fatoMetrica(novoId(), "rupturaPct", { zona, sku: pior.sku }));
@@ -110,11 +112,12 @@ export function montarBriefing(): Briefing {
       acaoRegra: temRuptura
         ? `Priorizar a reposição de ${pior.rotulo} na zona ${zona} e avisar os PDVs que ficaram sem atendimento.`
         : `Conversar com os vendedores da zona ${zona} para entender a queda de ${pior.rotulo}.`,
-      confianca: menorNivel(usados.map((f) => f.confianca.nivel)),
+      // O sinal afirma uma queda: vale a amostra dos fatos e o quanto a queda foge do padrão.
+      confianca: menorNivel([...usados.map((f) => f.confianca.nivel), rec.variacao.destaque?.nivel ?? "baixa"]),
     });
   }
 
-  // 2. Margem % caindo nas últimas 4 semanas contra as 4 anteriores, com o desconto que explica.
+  // 2. Margem % caindo nas últimas 4 semanas contra as 4 semanas anteriores, com o desconto que explica.
   for (const zona of ZONAS) {
     const serie = serieSemanal({ zona });
     const janela = (ate: number) => {
@@ -149,13 +152,14 @@ export function montarBriefing(): Briefing {
       confianca: confiancaDe(pdvs),
     });
 
-    // SKU cujo desconto mais cresceu em R$ entre as duas janelas.
-    const descAntes = new Map(
-      porDimensao("sku", { zona }, SEMANAS - 7, SEMANAS - 4).map((g) => [g.chave, g.soma.receitaBruta - g.soma.receita]),
-    );
+    // SKU em que a taxa de desconto mais subiu, pesada pela receita de lista: é o desconto
+    // adicional em R$ que não se explica por ter vendido mais ao mesmo desconto.
+    const taxaAntes = new Map(porDimensao("sku", { zona }, SEMANAS - 7, SEMANAS - 4).map((g) => [g.chave, METRICAS.descontoPct.calc(g.soma)]));
     const vilao = porDimensao("sku", { zona }, SEMANAS - 3, SEMANAS)
-      .map((g) => ({ ...g, extra: g.soma.receitaBruta - g.soma.receita - (descAntes.get(g.chave) ?? 0) }))
+      .map((g) => ({ ...g, extra: (METRICAS.descontoPct.calc(g.soma) - (taxaAntes.get(g.chave) ?? 0)) * g.soma.receitaBruta }))
       .sort((a, c) => c.extra - a.extra)[0];
+    // Sem desconto subindo em nenhum SKU, a queda de margem tem outra causa e este sinal não se aplica.
+    if (!vilao || vilao.extra <= 0) continue;
     const sA = somar({ zona, sku: vilao.chave }, SEMANAS - 7, SEMANAS - 4);
     const sD = vilao.soma;
     const descAgora = METRICAS.descontoPct.calc(sD);
@@ -202,7 +206,7 @@ export function montarBriefing(): Briefing {
       impacto: Math.abs(delta) * agora.r,
       fatos: usados.map((f) => f.id),
       textoRegra:
-        `A margem da zona ${zona} nas últimas 4 semanas ficou em ${ref(margem)}, uma variação de ${refVar(margem)} contra as 4 anteriores. ` +
+        `A margem da zona ${zona} nas últimas 4 semanas ficou em ${ref(margem)}, uma variação de ${refVar(margem)} contra as 4 semanas anteriores. ` +
         `O desconto de ${vilao.rotulo} subiu ${refVar(desc)} e chegou a ${ref(desc)}. ` +
         `O volume respondeu com ${refVar(vol)} e a margem em reais do produto variou ${refVar(mar)}.`,
       acaoRegra:
@@ -244,7 +248,7 @@ export function montarBriefing(): Briefing {
         fatos: [fi.id, fv.id],
         textoRegra:
           `Na zona ${zona}, ${sku.nome} está com índice de preço ${ref(fi)} contra o concorrente (100 seria preço igual), acima de 105 há três semanas. ` +
-          `O volume das últimas 4 semanas foi de ${ref(fv)}, uma variação de ${refVar(fv)} contra as 4 anteriores.`,
+          `O volume das últimas 4 semanas foi de ${ref(fv)}, uma variação de ${refVar(fv)} contra as 4 semanas anteriores.`,
         acaoRegra: `Avaliar um reposicionamento de preço de ${sku.nome} na zona ${zona} e simular o efeito antes de decidir.`,
         confianca: menorNivel([fi.confianca.nivel, fv.confianca.nivel]),
       });
@@ -293,7 +297,7 @@ export function montarBriefing(): Briefing {
       impacto: Math.abs(agora.receita - antes.receita) * 0.5,
       fatos: [cob.id, rec.id],
       textoRegra:
-        `A zona ${zona} teve ${ref(cob)} PDVs com compra nas últimas 4 semanas, um avanço de ${refVar(cob)} contra as 4 anteriores. ` +
+        `A zona ${zona} teve ${ref(cob)} PDVs com compra nas últimas 4 semanas, um avanço de ${refVar(cob)} contra as 4 semanas anteriores. ` +
         `A receita do período foi de ${ref(rec)} e variou ${refVar(rec)}.`,
       acaoRegra: `Garantir visita e mix completo nos PDVs novos da zona ${zona} enquanto a temporada dura.`,
       confianca: menorNivel([cob.confianca.nivel, rec.confianca.nivel]),
@@ -306,13 +310,17 @@ export function montarBriefing(): Briefing {
     const sku = b.skus.find((s) => s.id === c.sku)!;
     const dur = c.fim - c.inicio + 1;
     const durante = somar({ sku: c.sku, zona: c.zona }, c.inicio, c.fim);
-    const antes = somar({ sku: c.sku, zona: c.zona }, c.inicio - 8, c.inicio - 1);
-    const volBase = (antes.volume / 8) * dur;
-    const margBase = ((antes.receita - antes.custo) / 8) * dur;
+    // Linha de base: até 8 semanas antes da campanha, sem vendas de outras campanhas.
+    const iniBase = Math.max(1, c.inicio - 8);
+    const semanasBase = c.inicio - iniBase;
+    if (semanasBase < 1) continue;
+    const antes = somar({ sku: c.sku, zona: c.zona, semPromo: true }, iniBase, c.inicio - 1);
+    const volBase = (antes.volume / semanasBase) * dur;
+    const margBase = ((antes.receita - antes.custo) / semanasBase) * dur;
     const marg = durante.receita - durante.custo;
     const comum = {
       recorte: `${sku.nome}, zona ${c.zona}`,
-      periodo: `Semanas ${c.inicio} a ${c.fim}, contra a média das 8 semanas anteriores`,
+      periodo: `Semanas ${c.inicio} a ${c.fim}, contra a média das ${semanasBase} semanas anteriores`,
       linhasLidas: durante.linhas + antes.linhas,
       pdvs: durante.pdvsComPedido,
       confianca: confiancaDe(durante.pdvsComPedido),

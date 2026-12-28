@@ -52,7 +52,7 @@ export default function PaginaMetodo() {
         daquele sinal, o texto do modelo é descartado e entra o texto de regras, com um aviso na tela.
       </p>
       <p>
-        No agente, o modelo não enxerga a base. Ele só pode chamar quatro consultas, que rodam no mesmo motor e devolvem fatos numerados. Depois da resposta, o sistema
+        No agente, o modelo não enxerga a base. Ele só pode chamar seis consultas, que rodam no mesmo motor e devolvem fatos numerados. Depois da resposta, o sistema
         compara cada número escrito com os números das fontes e mostra quantos bateram.
       </p>
       <p>
@@ -61,7 +61,7 @@ export default function PaginaMetodo() {
       </p>
 
       <h2>Como a confiança é calculada</h2>
-      <p>É uma regra, não uma opinião do modelo. Duas perguntas, e vale a pior resposta:</p>
+      <p>É uma regra, não uma opinião do modelo. São duas perguntas separadas. A primeira diz se o valor é firme; a segunda, se a variação é notícia. Um sinal do briefing, que afirma uma mudança, leva a pior das duas.</p>
       <table className="tabela">
         <thead>
           <tr>
@@ -74,9 +74,9 @@ export default function PaginaMetodo() {
         <tbody>
           <tr>
             <th scope="row">Quantos PDVs compraram no recorte?</th>
-            <td>30 ou mais</td>
-            <td>12 a 29</td>
-            <td>menos de 12</td>
+            <td>20 ou mais</td>
+            <td>6 a 19</td>
+            <td>menos de 6</td>
           </tr>
           <tr>
             <th scope="row">A variação se destaca do vaivém das 12 semanas anteriores?</th>

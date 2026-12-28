@@ -8,11 +8,11 @@ A ideia que o projeto defende: a conta é feita por código determinístico que 
 
 | Tela | O que faz |
 | --- | --- |
-| **Briefing** | Regras varrem a base e apontam o que mudou na semana. A IA redige; os números entram por marcadores e passam por um verificador. |
+| **Briefing** | Regras varrem a base e apontam o que mudou na semana. A IA redige; os números entram por marcadores e passam por um verificador. Traz também a meta do mês com projeção de fechamento por zona e a lista de PDVs para visitar primeiro, por vendedor. |
 | **Indicadores** | Oito KPIs comerciais, escolha de quais acompanhar (salva no navegador), filtros e quebra por zona, categoria, canal ou SKU. |
 | **Mapa** | Exploração geográfica por bairro, com ranking de PDVs. |
 | **Preços** | Índice de preço contra o concorrente por SKU e zona, com evolução semanal. |
-| **Simular promoção** | Ferramenta em quatro etapas: recorte, mecânica, resultado em margem e plano exportável. Considera verba da indústria, antecipação de compra e canibalização. |
+| **Simular promoção** | Ferramenta em quatro etapas: recorte, mecânica, resultado em margem e plano exportável. Considera verba da indústria, antecipação de compra e canibalização, mostra o resultado para cada desconto possível e, quando nenhum paga, quanto de verba é preciso negociar para empatar. |
 | **Perguntar** | Agente analítico que só responde com o que consulta na base, cita as fontes e tem cada número conferido. |
 
 ## Como a IA é mantida honesta
@@ -25,11 +25,13 @@ Base ─▶ Motor ─▶ Fatos ─▶ IA redige ─▶ Verificador ─▶ Tela
 ```
 
 - **Briefing.** `src/lib/sinais.ts` decide quais sinais existem e quais fatos sustentam cada um. O modelo recebe essa lista e escreve com marcadores como `{{F3}}`. `src/lib/verificador.ts` troca cada marcador pelo valor calculado e descarta o texto se sobrar algum número que não esteja nas fontes daquele sinal. Nesse caso entra o texto de regras, com aviso na tela.
-- **Agente.** O modelo não enxerga a base. Ele chama quatro ferramentas (`src/lib/ferramentas.ts`) que rodam no mesmo motor e devolvem fatos numerados. Depois da resposta, o sistema compara cada número do texto com os números das fontes e mostra quantos bateram.
-- **Confiança.** É uma regra, não uma opinião do modelo: tamanho da amostra (PDVs com pedido no recorte) e destaque da variação frente às 12 semanas anteriores. Vale a pior das duas.
+- **Agente.** O modelo não enxerga a base. Ele chama seis ferramentas (`src/lib/ferramentas.ts`) que rodam no mesmo motor e devolvem fatos numerados. Depois da resposta, o sistema compara cada número do texto com os números das fontes e mostra quantos bateram.
+- **Verificador.** Confere número com unidade e contexto: "semana 26" nas fontes não autoriza "caiu 26%", e "R$ 107.781" não autoriza "R$ 107.781 milhões". Algarismos de largura cheia e sobrescritos são normalizados antes da conferência.
+- **Confiança.** É uma regra, não uma opinião do modelo, em duas medidas separadas: a confiança no valor (PDVs com pedido no recorte) e o destaque da variação frente às semanas anteriores. Um sinal do briefing, que afirma uma mudança, leva a pior das duas.
+- **SQL equivalente.** A folha de prova mostra a mesma conta em SQL. Os testes carregam a base em SQLite e conferem que cada consulta devolve o mesmo número que o motor (`src/lib/sql.test.ts`).
 - **Sem chave de modelo** o portal continua inteiro: o briefing usa o texto de regras e o agente oferece perguntas prontas. A tela sempre diz qual modo está valendo.
 
-Limite conhecido: o verificador confere se um número existe nas fontes, não se a frase em volta dele interpreta o fato corretamente. A página **Como funciona** do portal lista os outros.
+Limite conhecido: o verificador confere se um número existe nas fontes, não se a frase em volta dele interpreta o fato corretamente, e não reconhece números por extenso. A página **Como funciona** do portal lista os outros.
 
 ## Rodar
 
@@ -62,7 +64,8 @@ Na primeira vez, `npx playwright install chromium` baixa o navegador dos testes 
 
 | Camada | O que cobre |
 |---|---|
-| Motor e regras | Somas fecham, base determinística, cascata do simulador, verificador de números |
+| Motor e regras | Somas fecham, base determinística, simulador sem contradição entre veredito e ponto de empate, verificador contra textos adversariais, metas e carteira |
+| SQL | Cada indicador, em vários recortes, calculado pelo motor e por SQLite com o mesmo resultado |
 | Rotas de API | Laço de ferramentas do agente, queda para regras, limites e recusas, com o modelo simulado |
 | Ponta a ponta | As 7 telas sem erro nem rolagem lateral, prova de cálculo, simulador até o plano, cabeçalhos |
 
@@ -94,7 +97,10 @@ src/lib/dados.ts        base fictícia, gerada com semente fixa
 src/lib/motor.ts        somas e indicadores (funções puras)
 src/lib/fatos.ts        fato = número + fórmula + insumos + confiança
 src/lib/sinais.ts       detecção de sinais do briefing
-src/lib/promo.ts        simulador de promoção
+src/lib/promo.ts        simulador de promoção, curva de desconto e verba de empate
+src/lib/metas.ts        meta do mês e projeção de fechamento
+src/lib/carteira.ts     PDVs em risco, por dinheiro em jogo
+src/lib/sql.ts          a mesma conta do motor, em SQL
 src/lib/verificador.ts  barreira entre o texto da IA e a tela
 src/lib/ferramentas.ts  ferramentas do agente
 src/lib/protecao.ts     origem, corpo e limite de uso das rotas

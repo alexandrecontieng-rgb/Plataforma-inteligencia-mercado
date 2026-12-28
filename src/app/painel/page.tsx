@@ -25,8 +25,13 @@ export default function PaginaPainel() {
   // A escolha de indicadores fica guardada no navegador de quem usa.
   useEffect(() => {
     try {
-      const salvo = JSON.parse(localStorage.getItem(CHAVE) ?? "null") as MetricaId[] | null;
-      if (Array.isArray(salvo) && salvo.length && salvo.every((id) => id in METRICAS)) setFixados(salvo);
+      // O que vem do navegador não é confiável: só valem ids conhecidos, sem repetição.
+      const bruto: unknown = JSON.parse(localStorage.getItem(CHAVE) ?? "null");
+      const salvo = Array.isArray(bruto) ? [...new Set(bruto)].filter((id): id is MetricaId => typeof id === "string" && Object.hasOwn(METRICAS, id)) : [];
+      if (salvo.length) {
+        setFixados(salvo);
+        setAberto((a) => (salvo.includes(a) ? a : salvo[0]));
+      }
     } catch {
       // Sem armazenamento local, segue com o padrão.
     }
@@ -89,13 +94,13 @@ export default function PaginaPainel() {
         </fieldset>
       )}
 
-      <div className="cartoes-kpi" role="tablist" aria-label="Indicador em detalhe">
+      <div className="cartoes-kpi" role="group" aria-label="Indicador em detalhe">
         {fixados.map((id) => {
           const mm = METRICAS[id];
           const vals = serie.map((s) => mm.calc(s));
           const f = fatoMetrica(`K-${id}`, id, filtro);
           return (
-            <button key={id} role="tab" aria-selected={aberto === id} className="kpi" onClick={() => (setAberto(id), setExplorado(null))}>
+            <button key={id} aria-pressed={aberto === id} className="kpi" onClick={() => (setAberto(id), setExplorado(null))}>
               <span className="figura-rotulo">{mm.nome}</span>
               <span className="kpi-valor">{formatar(f.valor, f.unidade)}</span>
               <span className="kpi-base">

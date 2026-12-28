@@ -1,22 +1,32 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import type { Fato } from "@/lib/fatos";
-import { numerosAutorizados } from "@/lib/fatos";
 import { DEFINICOES, catalogo, executar, resumir } from "@/lib/ferramentas";
 import { MODELO, claude, limiteDoModelo, reserva, temChave } from "@/lib/ia";
 import { ipDe, json, lerJson, mesmaOrigem } from "@/lib/protecao";
 import type { ChamadaFerramenta, RespostaAgente } from "@/lib/tipos-api";
-import { conferirNumeros } from "@/lib/verificador";
+import { conferirNumeros, fontesDe } from "@/lib/verificador";
 
 type Bloco = Anthropic.Beta.Messages.BetaContentBlock;
 type Mensagem = Anthropic.Beta.Messages.BetaMessageParam;
 
 const Entrada = z.object({
   mensagens: z
-    .array(z.object({ papel: z.enum(["usuario", "agente"]), texto: z.string().min(1).max(2000) }))
+    .array(
+      z.discriminatedUnion("papel", [
+        z.object({ papel: z.literal("usuario"), texto: z.string().trim().min(1).max(2000) }),
+        // Respostas anteriores voltam como histórico e podem ser mais longas que uma pergunta.
+        z.object({ papel: z.literal("agente"), texto: z.string().min(1).max(12_000) }),
+      ]),
+    )
     .min(1)
-    .max(12),
+    .max(12)
+    // Começa e termina com pergunta, alternando: é o que a API do modelo aceita.
+    .refine((ms) => ms.every((m, i) => m.papel === (i % 2 === 0 ? "usuario" : "agente")) && ms.length % 2 === 1),
 });
+
+/** Código de fonte citado no texto: [A1] ou [A1, A2]. */
+const CITACAO = /\s?\[A\d+(?:,\s*A\d+)*\]/g;
 
 const MAX_RODADAS = 6;
 /** 12 mensagens de até 2.000 caracteres cabem com folga; o resto é recusado antes de ser lido. */
@@ -26,11 +36,13 @@ const PRAZO_MS = 90_000;
 
 const SISTEMA = `Você é o analista comercial de uma distribuidora de bebidas no Brasil e responde a perguntas do time de vendas.
 
+As respostas anteriores desta conversa aparecem sem os códigos de fonte; para citar um número de novo, consulte de novo.
+
 Você não conhece nenhum número de cabeça. Tudo o que você sabe sobre a operação vem das ferramentas, que consultam a base e devolvem fatos com um código de fonte (A1, A2...). Consulte antes de responder, e consulte de novo se a primeira resposta levantar um porquê.
 
 Toda afirmação com número leva o código da fonte logo depois, entre colchetes, assim: a receita foi de R$ 107.781 [A1]. Copie os números exatamente como a ferramenta devolveu, sem arredondar nem recalcular: o sistema confere cada número da sua resposta contra as fontes e avisa o usuário quando um não bate. Se precisar de um número derivado, peça à ferramenta em vez de fazer a conta.
 
-Cada fonte traz um nível de confiança. Quando for baixa, diga que é um indício. Não afirme causa que as fontes não mostram.
+Cada fonte traz a confiança no valor e, quando há variação, se ela foge do padrão. Com confiança baixa, ou variação dentro do vaivém normal, diga que é um indício. Não afirme causa que as fontes não mostram.
 
 Se a pergunta não puder ser respondida com as ferramentas, ou não for sobre a operação comercial, diga isso em uma frase e sugira o que você consegue responder.
 
@@ -64,11 +76,12 @@ export async function POST(req: Request): Promise<Response> {
     });
   }
 
-  const mensagens: Mensagem[] = corpo.data.mensagens.map((m) => ({
-    role: m.papel === "usuario" ? "user" : "assistant",
-    content: m.texto,
-  }));
-  if (mensagens.at(-1)!.role !== "user") return falha("A última mensagem precisa ser uma pergunta.", 400);
+  // As fontes são numeradas de novo a cada pergunta. As citações do histórico saem,
+  // para um [A1] antigo não se confundir com o A1 desta resposta.
+  const mensagens: Mensagem[] = corpo.data.mensagens.map((m) =>
+    m.papel === "usuario" ? { role: "user", content: m.texto } : { role: "assistant", content: m.texto.replace(CITACAO, "") },
+  );
+  const perguntas = corpo.data.mensagens.filter((m) => m.papel === "usuario").map((m) => m.texto);
 
   const fontes: Record<string, Fato> = {};
   const chamadas: ChamadaFerramenta[] = [];
@@ -81,7 +94,7 @@ export async function POST(req: Request): Promise<Response> {
     for (let rodada = 0; rodada < MAX_RODADAS; rodada++) {
       const r = await claude().beta.messages.create({
         model: MODELO,
-        max_tokens: 4000,
+        max_tokens: 1500,
         ...reserva(),
         system: SISTEMA,
         output_config: { effort: "low" },
@@ -95,16 +108,15 @@ export async function POST(req: Request): Promise<Response> {
           .map((b) => b.text)
           .join("")
           .trim();
-        const autorizados = Object.values(fontes).flatMap((f) => [...numerosAutorizados(f), f.titulo, f.periodo, f.recorte]);
-        // Os códigos de fonte ([A1]) e de SKU não são números a conferir.
-        const semCodigos = texto.replace(/\[A\d+(?:,\s*A\d+)*\]/g, "");
+        // O que o usuário digitou pode ser repetido; o resto precisa vir das fontes consultadas.
+        const conferencia = conferirNumeros(texto.replace(CITACAO, ""), { ...fontesDe(Object.values(fontes)), livre: perguntas });
         return json({
           ok: true,
           modelo: r.model,
           texto,
           fontes,
           chamadas,
-          conferencia: conferirNumeros(semCodigos, autorizados),
+          conferencia,
         } satisfies RespostaAgente);
       }
 

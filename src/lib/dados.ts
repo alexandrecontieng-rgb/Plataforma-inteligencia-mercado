@@ -40,6 +40,8 @@ export interface Pdv {
   canal: Canal;
   bairro: string;
   zona: Zona;
+  /** Vendedor responsável pela carteira. */
+  vendedor: string;
   /** Semana em que o PDV fez o primeiro pedido. */
   ativoDesde: number;
 }
@@ -162,13 +164,40 @@ const MIX_CANAL: Record<Zona, Canal[]> = {
   Litoral: ["Bar", "Restaurante", "Conveniência", "Bar", "Adega", "Mercado"],
 };
 
-const NOMES: Record<Canal, string[]> = {
-  Bar: ["Bar do Tico", "Boteco Esquina", "Bar Dois Irmãos", "Bar da Ladeira", "Boteco do Cais", "Bar Sete Portas", "Bar do Nonô", "Boteco Azulejo"],
-  Restaurante: ["Cantina Fogo Brando", "Restaurante Panela Velha", "Sabor da Serra", "Grelha & Brasa", "Cozinha da Dona Zefa", "Restaurante Maré Alta"],
-  Mercado: ["Mercado Boa Compra", "Mercadinho São Jorge", "Mercado Três Marias", "Empório do Bairro", "Mercado Bom Preço", "Mercearia Sol Nascente", "Mercado Econômico"],
-  Adega: ["Adega do Zeca", "Adega Barril", "Adega Rolha Solta", "Adega Noite Clara", "Adega Tonel"],
-  Conveniência: ["Conveniência 24", "Parada Rápida", "Ponto Certo", "Loja do Posto", "Empório Expresso"],
+/** Nomes de PDV: um prefixo do canal e um complemento, sorteados sem repetição. */
+const PREFIXOS: Record<Canal, string[]> = {
+  Bar: ["Bar", "Boteco", "Botequim", "Bar e Petiscaria"],
+  Restaurante: ["Restaurante", "Cantina", "Churrascaria", "Cozinha"],
+  Mercado: ["Mercado", "Mercadinho", "Mercearia", "Supermercado", "Empório"],
+  Adega: ["Adega", "Adega e Tabacaria", "Casa de Bebidas"],
+  Conveniência: ["Conveniência", "Loja de Conveniência", "Parada"],
 };
+const COMPLEMENTOS = [
+  "do Tico", "Dois Irmãos", "da Ladeira", "do Cais", "Sete Portas", "do Nonô", "Azulejo", "Fogo Brando", "Panela Velha",
+  "Sabor da Serra", "da Dona Zefa", "Maré Alta", "Boa Compra", "São Jorge", "Três Marias", "Sol Nascente", "do Zeca",
+  "Barril", "Rolha Solta", "Noite Clara", "Tonel", "Ponto Certo", "do Posto", "Santa Rita", "do Juca", "Bela Vista",
+  "Primavera", "do Alemão", "Ouro Verde", "da Praça", "Estrela", "do Baixinho", "Nova Esperança", "Recanto", "do Chico",
+  "Pé de Serra", "Vitória", "da Esquina", "Dona Lurdes", "do Português", "Cristal", "Beira-Rio", "do Careca", "Imperial",
+  "União", "da Família", "Bom Jesus", "do Mineiro", "Aurora", "Central", "do Gaúcho", "Jardim", "Popular", "do Neco",
+];
+
+/** Dois vendedores por zona, um para cada metade dos bairros. */
+const VENDEDORES: Record<Zona, [string, string]> = {
+  Norte: ["Marina Tavares", "Jonas Albuquerque"],
+  Centro: ["Rafael Pimentel", "Lívia Sardinha"],
+  Leste: ["Débora Quintela", "Caio Bragança"],
+  Oeste: ["Tiago Valadares", "Renata Figueiró"],
+  Sul: ["Paula Meireles", "Igor Camargo"],
+  Litoral: ["Bruno Salgado", "Helena Paranhos"],
+};
+
+/**
+ * Clientes que param de comprar: o pedido encolhe a partir da semana 22 e some
+ * nas duas últimas. É a história que a carteira em risco precisa encontrar.
+ */
+const PERDIDOS = new Set([13, 41, 78, 109, 150]);
+const fatorPerda = (pdv: number, semana: number) =>
+  !PERDIDOS.has(pdv) || semana < 22 ? 1 : semana >= 25 ? 0 : 1 - 0.3 * (semana - 21);
 
 function mulberry32(seed: number) {
   let a = seed >>> 0;
@@ -193,26 +222,28 @@ function gerar(): Base {
   const pdvs: Pdv[] = [];
   const porte: number[] = [];
   const descontoBase: number[] = [];
-  const usados = new Map<string, number>();
+  // Os nomes usam um sorteio próprio, para não deslocar a sequência que gera as vendas.
+  const rndNome = mulberry32(7);
+  const usados = new Set<string>();
   for (const b of BAIRROS) {
     for (let i = 0; i < 8; i++) {
       const canal = MIX_CANAL[b.zona][Math.floor(rnd() * 6)];
-      const lista = NOMES[canal];
-      const base = lista[Math.floor(rnd() * lista.length)];
-      // Nome repetido ganha o bairro; repetido dentro do bairro ganha um numeral.
-      const noBairro = `${base} ${b.nome}`;
-      const n = (usados.get(base) ?? 0) + 1;
-      const m = (usados.get(noBairro) ?? 0) + (n > 1 ? 1 : 0);
-      usados.set(base, n);
-      usados.set(noBairro, m);
+      rnd(); // consome um sorteio para que mudar a regra de nomes não altere as vendas geradas
+      let nome: string;
+      do {
+        const prefixos = PREFIXOS[canal];
+        nome = `${prefixos[Math.floor(rndNome() * prefixos.length)]} ${COMPLEMENTOS[Math.floor(rndNome() * COMPLEMENTOS.length)]}`;
+      } while (usados.has(nome));
+      usados.add(nome);
       // No Litoral, parte dos PDVs só abre na temporada de verão (história de cobertura).
       const sazonal = b.zona === "Litoral" && i >= 5;
       pdvs.push({
         id: `P${String(pdvs.length + 1).padStart(3, "0")}`,
-        nome: n === 1 ? base : m > 1 ? `${noBairro} ${"I".repeat(m)}` : noBairro,
+        nome,
         canal,
         bairro: b.id,
         zona: b.zona,
+        vendedor: VENDEDORES[b.zona][Number(b.id.slice(1)) <= 2 ? 0 : 1],
         ativoDesde: sazonal ? 21 + Math.floor(rnd() * 5) : 1,
       });
       porte.push(0.5 + rnd() * rnd() * 3.2);
@@ -264,7 +295,7 @@ function gerar(): Base {
             promo = true;
           }
         }
-        // Bares do Centro respondem pouco a preço: a elasticidade efetiva é menor.
+        // No Centro a lata responde pouco a preço: a elasticidade efetiva é menor que a do cadastro.
         const elast = pdv.zona === "Centro" && sku.id === "ALV350" ? -0.7 : sku.elasticidade;
         demanda *= Math.pow(1 - (desconto - descontoBase[p]), elast);
 
@@ -273,7 +304,7 @@ function gerar(): Base {
           demanda *= 1 - 0.055 * (semana - 21);
         }
 
-        let volume = Math.max(0, Math.round(demanda));
+        let volume = Math.max(0, Math.round(demanda * fatorPerda(p, semana)));
         let volumePerdido = 0;
         // Falta de estoque do puro malte 600 ml no Leste na última semana.
         const rupturaLeste = sku.id === "PDL600" && pdv.zona === "Leste" && semana === SEMANAS;

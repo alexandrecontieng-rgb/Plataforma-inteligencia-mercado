@@ -98,3 +98,32 @@ test("o simulador de promoção vai do recorte ao plano exportável", async ({ p
   await expect(page.getByRole("button", { name: "Montar plano" })).toBeVisible();
   expect(erros).toEqual([]);
 });
+
+test("a prova de cálculo mostra a mesma conta em SQL", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("table", { name: /Projeção de fechamento por zona/ }).getByRole("button").first().click();
+  const prova = page.getByRole("dialog");
+  await prova.getByText("Ver a mesma conta em SQL").click();
+  await expect(prova.locator("pre")).toContainText("FROM vendas v");
+  await expect(prova.locator("pre")).toContainText("p.zona = 'Leste'");
+});
+
+test("a lista de visita filtra por vendedor e abre a prova de cada PDV", async ({ page }) => {
+  await page.goto("/");
+  const secao = page.getByRole("region", { name: "Quem visitar primeiro" });
+  await secao.getByLabel("Vendedor").selectOption("Caio Bragança");
+  const linhas = secao.getByRole("row");
+  await expect(linhas.nth(1)).toContainText("Caio Bragança");
+  await expect(secao.getByRole("cell", { name: "Marina Tavares" })).toHaveCount(0);
+  await linhas.nth(1).getByRole("button").click();
+  await expect(page.getByRole("dialog")).toContainText("Receita semanal em jogo");
+});
+
+test("sem desconto que pague, o simulador sugere a verba de empate", async ({ page }) => {
+  await page.goto("/promocao");
+  await page.getByRole("button", { name: "Continuar" }).click();
+  await page.getByRole("button", { name: "Ver resultado" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("A promoção não se paga");
+  await page.getByRole("button", { name: /Simular com \d+% de verba/ }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("A promoção se paga");
+});

@@ -114,16 +114,23 @@ export function simularPromo(e: EntradaPromo): ResultadoPromo {
   const b = base();
   const sku = b.skus.find((s) => s.id === e.sku)!;
   const de = SEMANAS - SEMANAS_BASE + 1;
-  const janela = somaZonas(e, true).slice(de - 1);
+  // Semana em que todo o recorte estava em campanha não tem venda de base: fica fora da média, em vez de entrar como zero.
+  const janela = somaZonas(e, true)
+    .slice(de - 1)
+    .filter((s) => s.volume > 0);
+  const semanasDeBase = janela.length;
   const tot = janela.reduce((a, s) => ({ v: a.v + s.volume, r: a.r + s.receita, c: a.c + s.custo }), { v: 0, r: 0, c: 0 });
 
   const pdvs = e.zonas.reduce(
     (a, zona) => a + somar({ zona, canal: e.canal, sku: e.sku, semPromo: true }, de, SEMANAS).pdvs,
     0,
   );
-  const semanasUsadas = `semanas ${de} a ${SEMANAS}, sem as vendas feitas em campanha`;
+  const semanasUsadas =
+    semanasDeBase === SEMANAS_BASE
+      ? `semanas ${de} a ${SEMANAS}, sem as vendas feitas em campanha`
+      : `${semanasDeBase} das semanas ${de} a ${SEMANAS}; as demais estavam inteiras em campanha`;
 
-  const v0 = tot.v / SEMANAS_BASE;
+  const v0 = semanasDeBase ? tot.v / semanasDeBase : 0;
   const p0 = tot.v ? tot.r / tot.v : sku.precoLista;
   const c = sku.custo;
 
@@ -134,7 +141,10 @@ export function simularPromo(e: EntradaPromo): ResultadoPromo {
 
   const r = conta(v0, p0, c, mCat, e, sku.elasticidade);
   const viavel = r.p1 > c && v0 > 0;
-  const ganhoNecessario = r.p1 > c ? (p0 - c) / (r.p1 - c) - 1 : Infinity;
+  // Empate pela conta inteira: cada caixa adicional rende a margem na promoção menos o que
+  // se perde em antecipação e canibalização; o total precisa cobrir o desconto dado ao volume de base.
+  const rendePorCaixa = r.p1 - c - e.antecipacao * (p0 - c) - e.canibalizacao * mCat;
+  const ganhoNecessario = rendePorCaixa > 0 ? (p0 - r.p1) / rendePorCaixa : Infinity;
 
   const cenarios: Cenario[] = (
     [
@@ -171,8 +181,11 @@ export function simularPromo(e: EntradaPromo): ResultadoPromo {
       titulo: "Volume semanal de base",
       valor: v0,
       unidade: "cx",
-      formula: `Σ caixas faturadas fora de campanha ÷ ${SEMANAS_BASE} semanas`,
-      insumos: [{ rotulo: `Caixas em ${SEMANAS_BASE} semanas`, valor: tot.v, unidade: "cx" }],
+      formula: "Σ caixas faturadas fora de campanha ÷ semanas com venda fora de campanha",
+      insumos: [
+        { rotulo: "Caixas fora de campanha", valor: tot.v, unidade: "cx" },
+        { rotulo: "Semanas na média", valor: semanasDeBase, unidade: "n" },
+      ],
       ...comum,
     },
     {
@@ -189,8 +202,11 @@ export function simularPromo(e: EntradaPromo): ResultadoPromo {
       titulo: "Ganho de volume necessário para empatar",
       valor: ganhoNecessario,
       unidade: "pct",
-      formula: "(preço atual − custo) ÷ (preço efetivo na promoção − custo) − 1",
+      formula:
+        "Desconto por caixa ÷ o que cada caixa adicional rende (margem na promoção − antecipação × margem atual − canibalização × margem da categoria)",
       insumos: [
+        { rotulo: "Desconto por caixa, já com a verba", valor: p0 - r.p1, unidade: "BRL" },
+        { rotulo: "Rendimento por caixa adicional", valor: Math.max(0, rendePorCaixa), unidade: "BRL" },
         { rotulo: "Preço líquido atual", valor: p0, unidade: "BRL" },
         { rotulo: "Preço efetivo na promoção, já com a verba", valor: r.p1, unidade: "BRL" },
         { rotulo: "Custo por caixa", valor: c, unidade: "BRL" },
@@ -202,7 +218,7 @@ export function simularPromo(e: EntradaPromo): ResultadoPromo {
       titulo: "Resultado da promoção em margem",
       valor: r.resultado,
       unidade: "BRL",
-      formula: "Margem do volume adicional − desconto sobre o volume de base − antecipação − canibalização",
+      formula: "Soma das quatro parcelas abaixo (as perdas já entram com sinal negativo)",
       insumos: [
         { rotulo: "Margem do volume adicional", valor: r.margemAdicional, unidade: "BRL" },
         { rotulo: "Desconto sobre o volume de base", valor: r.custoDesconto, unidade: "BRL" },
@@ -217,7 +233,7 @@ export function simularPromo(e: EntradaPromo): ResultadoPromo {
     viavel,
     motivoInviavel: !viavel
       ? v0 <= 0
-        ? "Não há venda deste SKU neste recorte nas últimas 8 semanas."
+        ? "Não há venda deste SKU fora de campanha neste recorte nas últimas 8 semanas."
         : "Com este desconto e esta verba, o preço efetivo fica abaixo do custo."
       : undefined,
     linhaDeBase: { volumeSemana: v0, precoLiquido: p0, custo: c, pdvs, semanasUsadas },
@@ -243,4 +259,38 @@ export function simularPromo(e: EntradaPromo): ResultadoPromo {
     confianca,
     fatos,
   };
+}
+
+export interface PontoCurva {
+  desconto: number;
+  resultado: number;
+  viavel: boolean;
+}
+
+/**
+ * Resultado em margem para cada desconto de 1% a 30%, mantendo o resto da
+ * entrada. Responde à pergunta que vem antes de "este desconto paga?":
+ * "qual desconto paga mais?".
+ */
+export function curvaDesconto(e: EntradaPromo): { pontos: PontoCurva[]; melhor: PontoCurva | null } {
+  const pontos = Array.from({ length: 30 }, (_, i) => {
+    const desconto = (i + 1) / 100;
+    const r = simularPromo({ ...e, desconto });
+    return { desconto, resultado: r.resultado, viavel: r.viavel };
+  });
+  const melhor = pontos.filter((p) => p.viavel).reduce<PontoCurva | null>((a, p) => (!a || p.resultado > a.resultado ? p : a), null);
+  return { pontos, melhor: melhor && melhor.resultado > 0 ? melhor : null };
+}
+
+/**
+ * Parte do desconto que a indústria precisa bancar para a promoção empatar.
+ * O resultado é linear na verba, então dois pontos bastam para achar o zero.
+ * Devolve null quando nem com a indústria bancando tudo a conta fecha.
+ */
+export function verbaDeEmpate(e: EntradaPromo): number | null {
+  const sem = simularPromo({ ...e, verba: 0 }).resultado;
+  const cheia = simularPromo({ ...e, verba: 1 }).resultado;
+  if (sem >= 0) return 0;
+  if (cheia <= 0) return null;
+  return -sem / (cheia - sem);
 }

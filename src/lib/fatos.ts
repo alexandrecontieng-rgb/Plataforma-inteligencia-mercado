@@ -16,6 +16,7 @@ import {
   type MetricaId,
   type Unidade,
 } from "./motor";
+import { sqlMetrica } from "./sql";
 
 export type Nivel = "alta" | "média" | "baixa";
 
@@ -38,6 +39,8 @@ export interface Fato {
     deltaPct?: number;
     /** Quantos desvios-padrão a variação representa frente às 12 semanas anteriores. Só em comparações semana contra semana. */
     z?: number;
+    /** O quanto a variação se destaca do vaivém normal. É sobre a mudança, não sobre o valor. */
+    destaque?: Confianca;
   };
   formula: string;
   insumos: { rotulo: string; valor: number; unidade: Unidade }[];
@@ -47,32 +50,42 @@ export interface Fato {
   /** PDVs com pedido no recorte: o tamanho da amostra. */
   pdvs: number;
   confianca: Confianca;
+  /** Consulta SQL equivalente à conta do motor, quando o fato vem direto da base. */
+  sql?: string;
 }
+
+const brl = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
+const brl2 = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
+const num = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 });
+const dec1 = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
 const ORDEM: Nivel[] = ["baixa", "média", "alta"];
 export const menorNivel = (ns: Nivel[]): Nivel => ORDEM[Math.min(...ns.map((n) => ORDEM.indexOf(n)))];
 
 /**
- * Regra de confiança. Duas perguntas, fica valendo a pior resposta:
- * 1. A amostra é grande o bastante? (PDVs com pedido no recorte)
- * 2. A variação se destaca do vaivém normal das últimas 12 semanas?
+ * Confiança no valor: o recorte tem PDVs o bastante para o número não depender
+ * de um ou dois clientes? Não diz nada sobre a variação; isso é `destaqueDe`.
  */
-export function confiancaDe(pdvs: number, z?: number): Confianca {
-  const amostra: Nivel = pdvs >= 30 ? "alta" : pdvs >= 12 ? "média" : "baixa";
-  if (z === undefined) {
-    return { nivel: amostra, motivo: `${pdvs} PDVs no recorte` };
-  }
+export function confiancaDe(pdvs: number): Confianca {
+  const nivel: Nivel = pdvs >= 20 ? "alta" : pdvs >= 6 ? "média" : "baixa";
+  const leitura =
+    nivel === "alta" ? "nenhum cliente sozinho move o número" : nivel === "média" ? "poucos clientes já pesam no número" : "um ou dois clientes movem o número";
+  return { nivel, motivo: `${pdvs} PDVs com pedido no recorte: ${leitura}` };
+}
+
+/**
+ * Destaque da variação: ela foge do vaivém normal das semanas anteriores?
+ * Uma variação pequena não torna o valor menos confiável, só não é notícia.
+ */
+export function destaqueDe(z: number, semanasDeHistorico: number): Confianca {
+  if (semanasDeHistorico < 4) return { nivel: "baixa", motivo: "histórico curto demais para dizer se a variação é fora do padrão" };
   const az = Math.abs(z);
-  const d = az.toFixed(1).replace(".", ",");
-  const sinal: Nivel = az >= 2 ? "alta" : az >= 1 ? "média" : "baixa";
-  const nivel = menorNivel([amostra, sinal]);
-  const txtSinal =
-    az >= 2
-      ? `variação de ${d} desvios, fora do padrão das últimas 12 semanas`
-      : az >= 1
-        ? `variação de ${d} desvio, acima do vaivém normal mas não conclusiva`
-        : `variação de ${d} desvio, dentro do vaivém normal`;
-  return { nivel, motivo: `${pdvs} PDVs no recorte; ${txtSinal}` };
+  const d = dec1.format(az);
+  return az >= 2
+    ? { nivel: "alta", motivo: `variação de ${d} desvios, fora do padrão das semanas anteriores` }
+    : az >= 1
+      ? { nivel: "média", motivo: `variação de ${d} desvio, acima do vaivém normal mas não conclusiva` }
+      : { nivel: "baixa", motivo: `variação de ${d} desvio, dentro do vaivém normal` };
 }
 
 /** Fato de uma métrica em uma semana, comparada à semana anterior. */
@@ -97,7 +110,7 @@ export function fatoMetrica(id: string, metrica: MetricaId, f: Filtro, semana = 
     const rel = anterior ? delta / anterior : 0;
     const dp = desvioPadrao(hist);
     const z = dp ? ((ehPct ? delta : rel) - media(hist)) / dp : 0;
-    variacao = { anterior, delta, deltaPct: ehPct ? undefined : rel, z };
+    variacao = { anterior, delta, deltaPct: ehPct ? undefined : rel, z, destaque: destaqueDe(z, hist.length) };
   }
 
   return {
@@ -112,16 +125,12 @@ export function fatoMetrica(id: string, metrica: MetricaId, f: Filtro, semana = 
     periodo: `Semana ${semana} (${rotuloSemana(semana)})`,
     linhasLidas: atual.linhas,
     pdvs: atual.pdvsComPedido,
-    confianca: confiancaDe(atual.pdvsComPedido, variacao?.z),
+    confianca: confiancaDe(atual.pdvsComPedido),
+    sql: sqlMetrica(metrica, f, semana, semana),
   };
 }
 
-const brl = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
-const brl2 = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
-const num = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 });
-const dec1 = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-
-/** Formata um valor na sua unidade. É a única formatação de números do portal. */
+/** Formata um valor na sua unidade. Todo número com prova de cálculo passa por aqui. */
 export function formatar(valor: number, unidade: Unidade, opts: { sinal?: boolean; preciso?: boolean } = {}): string {
   const sinal = opts.sinal && valor > 0 ? "+" : "";
   const v = Object.is(valor, -0) ? 0 : valor;
@@ -155,11 +164,10 @@ export function formatarVariacao(f: Fato): string {
  */
 export function numerosAutorizados(f: Fato): string[] {
   const out = [formatar(f.valor, f.unidade), formatar(f.valor, f.unidade, { preciso: true })];
-  for (const i of f.insumos) out.push(formatar(i.valor, i.unidade));
+  for (const i of f.insumos) out.push(formatar(i.valor, i.unidade), formatar(i.valor, i.unidade, { preciso: true }));
   if (f.variacao) {
     out.push(formatar(f.variacao.anterior, f.unidade), formatarVariacao(f));
     out.push(formatar(f.variacao.delta, f.unidade === "pct" ? "pp" : f.unidade, { sinal: true }));
   }
-  out.push(String(f.pdvs));
   return out;
 }

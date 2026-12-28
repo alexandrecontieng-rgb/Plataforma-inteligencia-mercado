@@ -1,7 +1,7 @@
 /**
  * Ferramentas do agente analítico.
  *
- * O agente não tem acesso à base: ele só pode chamar estas quatro consultas,
+ * O agente não tem acesso à base: ele só pode chamar estas consultas,
  * que rodam no motor e devolvem fatos com código (A1, A2...). É com esses
  * códigos que ele cita as fontes na resposta.
  */
@@ -9,6 +9,8 @@ import { z } from "zod";
 import { CANAIS, CATEGORIAS, SEMANAS, ZONAS, base } from "./dados";
 import { fatoMetrica, formatar, formatarVariacao, type Fato } from "./fatos";
 import { LISTA_METRICAS, porDimensao, type Filtro, type MetricaId } from "./motor";
+import { carteiraEmRisco } from "./carteira";
+import { projetar } from "./metas";
 import { fatoPreco } from "./precos";
 import { PREMISSAS_PADRAO, simularPromo } from "./promo";
 
@@ -44,6 +46,8 @@ const Esquemas = {
     semanas: z.number().int().min(1).max(8),
     verba_industria_pct: z.number().min(0).max(100).nullable(),
   }),
+  meta_do_mes: z.object({ zona: z.enum(ZONAS).nullable() }),
+  carteira_em_risco: z.object({ zona: z.enum(ZONAS).nullable(), quantos: z.number().int().min(1).max(8) }),
 };
 
 export type NomeFerramenta = keyof typeof Esquemas;
@@ -57,6 +61,10 @@ const DESCRICOES: Record<NomeFerramenta, string> = {
     "Nosso preço líquido médio contra o preço médio do concorrente para um SKU em uma zona, na última semana. Índice 100 é preço igual; acima de 100 estamos mais caros.",
   simular_promocao:
     "Simula um desconto adicional para um SKU em uma ou mais zonas: ganho de volume esperado, ganho necessário para empatar e resultado em margem. Use antes de recomendar qualquer promoção.",
+  meta_do_mes:
+    "Meta de receita do mês corrente, quanto já foi faturado, projeção de fechamento com faixa provável e quanto é preciso faturar por semana para bater a meta. Zona nula significa toda a operação.",
+  carteira_em_risco:
+    "PDVs que pararam de pedir, que compraram bem menos que o próprio histórico ou que tiveram pedido não atendido, ordenados pela receita semanal em jogo. Use para dizer quem visitar primeiro. Zona nula significa todas.",
 };
 
 /**
@@ -102,10 +110,12 @@ export function resumir(f: Fato) {
     o_que_e: f.titulo,
     valor: formatar(f.valor, f.unidade),
     variacao: f.variacao ? `${formatarVariacao(f)} (antes: ${formatar(f.variacao.anterior, f.unidade)})` : undefined,
-    insumos: f.insumos.map((i) => `${i.rotulo}: ${formatar(i.valor, i.unidade)}`),
+    // Preço por caixa vai com centavos: arredondado, o modelo não conseguiria explicar um índice de preço.
+    insumos: f.insumos.map((i) => `${i.rotulo}: ${formatar(i.valor, i.unidade, { preciso: i.unidade === "BRL" && Math.abs(i.valor) < 1000 })}`),
     periodo: f.periodo,
     pdvs_no_recorte: f.pdvs,
-    confianca: `${f.confianca.nivel} (${f.confianca.motivo})`,
+    variacao_fora_do_padrao: f.variacao?.destaque ? `${f.variacao.destaque.nivel} (${f.variacao.destaque.motivo})` : undefined,
+    confianca_no_valor: `${f.confianca.nivel} (${f.confianca.motivo})`,
   };
 }
 
@@ -136,6 +146,18 @@ export function executar(nome: string, entradaBruta: unknown, novoId: () => stri
   if (n === "comparar_preco") {
     const e = Esquemas[n].parse(entradaBruta);
     return [fatoPreco(novoId(), e.sku, e.zona)];
+  }
+
+  if (n === "meta_do_mes") {
+    const e = Esquemas[n].parse(entradaBruta);
+    return [projetar(e.zona, novoId()).fato];
+  }
+
+  if (n === "carteira_em_risco") {
+    const e = Esquemas[n].parse(entradaBruta);
+    return carteiraEmRisco({ zona: e.zona ?? undefined })
+      .slice(0, e.quantos)
+      .map((x) => ({ ...x.fato, id: novoId(), titulo: `${x.fato.titulo}: ${x.descricao.toLowerCase()} (vendedor: ${x.pdv.vendedor})` }));
   }
 
   const e = Esquemas.simular_promocao.parse(entradaBruta);

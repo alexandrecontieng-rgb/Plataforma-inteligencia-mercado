@@ -81,19 +81,60 @@ export function ProvaProvider({ children }: { children: ReactNode }) {
                   {fato.linhasLidas.toLocaleString("pt-BR")} linhas de pedido, {fato.pdvs} PDVs
                 </dd>
               </div>
+              {fato.variacao?.destaque && (
+                <div>
+                  <dt>A variação é fora do padrão?</dt>
+                  <dd>
+                    <Confianca nivel={fato.variacao.destaque.nivel} rotulo="Destaque" />
+                    <span className="folha-motivo">{fato.variacao.destaque.motivo}</span>
+                  </dd>
+                </div>
+              )}
               <div>
-                <dt>Confiança</dt>
+                <dt>Confiança no valor</dt>
                 <dd>
                   <Confianca nivel={fato.confianca.nivel} />
                   <span className="folha-motivo">{fato.confianca.motivo}</span>
                 </dd>
               </div>
             </dl>
+            {fato.sql && <ConsultaSql sql={fato.sql} />}
             <p className="folha-rodape">Código do fato: {fato.id}. Calculado pelo motor, sem IA.</p>
           </div>
         )}
       </dialog>
     </Ctx.Provider>
+  );
+}
+
+/** A mesma conta em SQL, para quem quer conferir na própria base. */
+function ConsultaSql({ sql }: { sql: string }) {
+  const [copiado, setCopiado] = useState(false);
+  const copiar = async () => {
+    try {
+      await navigator.clipboard.writeText(sql);
+      setCopiado(true);
+      setTimeout(() => setCopiado(false), 2000);
+    } catch {
+      // Sem permissão de área de transferência: o texto continua selecionável na tela.
+    }
+  };
+  return (
+    <details className="folha-sql">
+      <summary>Ver a mesma conta em SQL</summary>
+      <pre tabIndex={0}>
+        <code>{sql}</code>
+      </pre>
+      <div className="folha-sql-rodape">
+        <button type="button" className="botao-quieto" onClick={copiar}>
+          {copiado ? "Consulta copiada" : "Copiar consulta"}
+        </button>
+        <span role="status" className="sr">
+          {copiado ? "Consulta copiada" : ""}
+        </span>
+        <span>Os testes rodam esta consulta em SQLite e conferem com o motor.</span>
+      </div>
+    </details>
   );
 }
 

@@ -3,6 +3,7 @@ import "@fontsource-variable/instrument-sans";
 import "./globals.css";
 import { Nav } from "@/components/Nav";
 import { ProvaProvider } from "@/components/Prova";
+import { Rodape } from "@/components/Rodape";
 
 export const metadata: Metadata = {
   title: { default: "Praça: inteligência comercial para distribuidores", template: "%s | Praça" },
@@ -22,6 +23,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         <ProvaProvider>
           <Nav />
           <main id="conteudo">{children}</main>
+          <Rodape />
         </ProvaProvider>
       </body>
     </html>

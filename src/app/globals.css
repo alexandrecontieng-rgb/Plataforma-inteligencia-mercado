@@ -773,7 +773,7 @@ h3 {
   stroke-linejoin: round;
 }
 
-[aria-selected="true"] .mini path {
+[aria-pressed="true"] .mini path {
   stroke: var(--acento);
 }
 
@@ -978,7 +978,7 @@ select {
   border-color: var(--fio-forte);
 }
 
-.kpi[aria-selected="true"] {
+.kpi[aria-pressed="true"] {
   border-color: var(--acento);
   background: var(--acento-lavado);
 }
@@ -1774,5 +1774,339 @@ code {
 
   .folha[open] {
     animation-name: entra-baixo;
+  }
+}
+
+/* Meta do mês */
+
+.etiqueta-ruim {
+  background: #fdecec;
+  color: var(--ruim);
+}
+
+.etiqueta-icone {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.meta-resumo {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: end;
+  gap: 12px 48px;
+  margin: 20px 0;
+}
+
+.meta-leitura {
+  max-width: 56ch;
+  font-size: 15px;
+  color: var(--tinta-2);
+}
+
+.meta-barra {
+  position: relative;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--lavado);
+}
+
+.meta-barra > span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+}
+
+.meta-projecao {
+  border-radius: 999px;
+  background: var(--seq-1);
+}
+
+.meta-feito {
+  border-radius: 999px;
+  background: var(--acento);
+  /* Fio da cor da superfície separa o faturado da projeção. */
+  box-shadow: 2px 0 0 var(--superficie);
+}
+
+.meta-barra > .meta-faixa {
+  top: 50%;
+  bottom: auto;
+  height: 2px;
+  margin-top: -1px;
+  background: var(--tinta);
+}
+
+.meta-barra > .meta-alvo {
+  top: -5px;
+  bottom: -5px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--tinta);
+  box-shadow: 0 0 0 2px var(--superficie);
+}
+
+.meta-legenda {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  margin: 14px 0 20px;
+  font-size: 13px;
+  color: var(--tinta-2);
+}
+
+.meta-legenda li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.amostra {
+  display: inline-block;
+  width: 14px;
+  height: 8px;
+  border-radius: 999px;
+  box-shadow: none;
+}
+
+.amostra-faixa {
+  height: 2px;
+  border-radius: 0;
+  background: var(--tinta);
+}
+
+.amostra-alvo {
+  width: 2px;
+  height: 14px;
+  border-radius: 1px;
+  background: var(--tinta);
+}
+
+.tabela-meta .col-barra {
+  width: 42%;
+  min-width: 160px;
+}
+
+.tabela-meta td:last-child,
+.tabela-meta th:last-child {
+  padding-left: 20px;
+  padding-right: 0;
+  white-space: nowrap;
+}
+
+.tabela-meta .meta-barra {
+  height: 8px;
+}
+
+.tabela-meta .meta-barra > .meta-alvo {
+  top: -4px;
+  bottom: -4px;
+}
+
+.tabela-meta tbody th,
+.tabela-carteira tbody th {
+  font-weight: 600;
+}
+
+/* Carteira em risco */
+
+.campo-linha {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.tabela .sub {
+  display: block;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--tinta-2);
+}
+
+.tabela-carteira td,
+.tabela-carteira th {
+  vertical-align: top;
+}
+
+.tabela-carteira + .botao-quieto {
+  margin-top: 12px;
+}
+
+/* Consulta SQL na folha de prova */
+
+.folha-sql {
+  margin-top: 4px;
+  padding: 14px 0;
+  border-top: 1px solid var(--fio);
+  font-size: 14px;
+}
+
+.folha-sql summary {
+  font-weight: 600;
+  color: var(--acento-escuro);
+  cursor: pointer;
+}
+
+.folha-sql pre {
+  margin-top: 12px;
+  padding: 14px 16px;
+  overflow-x: auto;
+  border-radius: 12px;
+  background: var(--lavado);
+  font: 12.5px/1.6 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color: var(--tinta);
+  white-space: pre;
+}
+
+.folha-sql-rodape {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--tinta-2);
+}
+
+/* Curva de desconto do simulador */
+
+.curva {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-top: 8px;
+  overflow: visible;
+}
+
+.curva-eixo {
+  stroke: var(--fio-forte);
+  stroke-width: 1;
+}
+
+.curva-linha {
+  fill: none;
+  stroke: var(--acento);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.curva-inviavel {
+  stroke: var(--fio-forte);
+  stroke-dasharray: 3 4;
+}
+
+.curva text {
+  font-size: 12px;
+  fill: var(--tinta-2);
+}
+
+.curva .curva-rotulo {
+  font-weight: 600;
+  fill: var(--tinta);
+}
+
+.curva-acao {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-top: 12px;
+  font-size: 15px;
+}
+
+/* Rodapé */
+
+.rodape {
+  margin-top: 96px;
+  padding: 24px 40px 40px;
+  border-top: 1px solid var(--fio);
+  font-size: 13px;
+  color: var(--tinta-2);
+}
+
+.rodape dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 32px;
+  max-width: 1040px;
+  margin: 0 auto;
+}
+
+.rodape dt {
+  display: inline;
+}
+
+.rodape dd {
+  display: inline;
+  margin-left: 4px;
+  color: var(--tinta);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 760px) {
+  .meta-resumo {
+    grid-template-columns: 1fr;
+  }
+
+  /* No celular a tabela por zona fica com projeção, percentual e situação; a barra grande acima já dá a escala. */
+  .tabela-meta .col-barra {
+    display: none;
+  }
+
+  .tabela-meta td:last-child,
+  .tabela-meta th:last-child {
+    padding-left: 10px;
+  }
+
+  .rodape {
+    padding: 20px 20px 32px;
+  }
+
+  /* A lista de visita vira cartões: cada célula leva o próprio rótulo. */
+  .tabela-carteira thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .tabela-carteira tr {
+    display: block;
+    padding: 14px 0;
+    border-top: 1px solid var(--fio);
+  }
+
+  .tabela-carteira th,
+  .tabela-carteira td {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 3px 0;
+    border: 0;
+    text-align: left;
+  }
+
+  .tabela-carteira tbody th {
+    display: block;
+    margin-bottom: 6px;
+  }
+
+  .tabela-carteira td::before {
+    content: attr(data-rotulo);
+    flex: none;
+    color: var(--tinta-2);
+  }
+
+  .tabela-carteira td {
+    text-align: right;
+  }
+
+  .tabela-carteira td .sub {
+    display: none;
   }
 }
