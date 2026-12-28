@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
-import { MODELO, claude, reserva, temChave } from "@/lib/ia";
+import { MODELO, claude, limiteDoModelo, reserva, temChave } from "@/lib/ia";
+import { ipDe, json, mesmaOrigem } from "@/lib/protecao";
 import { formatar, formatarVariacao } from "@/lib/fatos";
 import { montarBriefing } from "@/lib/sinais";
 import type { RespostaBriefing, SinalRedigido } from "@/lib/tipos-api";
@@ -90,14 +91,25 @@ async function gerar(): Promise<RespostaBriefing> {
   return { modo: "ia", modelo: r.model, manchete, sinais };
 }
 
-export async function POST(): Promise<Response> {
-  if (!temChave()) {
-    return Response.json({ modo: "regras", motivo: "Esta instalação está sem chave de modelo." } satisfies RespostaBriefing);
+const semIa = (motivo: string, status = 200) => json({ modo: "regras", motivo } satisfies RespostaBriefing, status);
+
+/** Depois de uma falha, espera antes de tentar o modelo de novo: sem isso cada visita repetiria a chamada que falhou. */
+const ESPERA_APOS_FALHA_MS = 60_000;
+let falhouEm = 0;
+
+export async function POST(req: Request): Promise<Response> {
+  if (!mesmaOrigem(req)) return semIa("Pedido recusado: origem não permitida.", 403);
+  if (!temChave()) return semIa("Esta instalação está sem chave de modelo.");
+
+  if (!memo) {
+    if (Date.now() - falhouEm < ESPERA_APOS_FALHA_MS) return semIa("O modelo não respondeu há pouco. Nova tentativa em um minuto.");
+    if (!limiteDoModelo.tentar(ipDe(req)).ok) return semIa("Limite de uso da demo atingido.");
+    memo = gerar().catch((e: unknown) => {
+      memo = null; // Não guardar falha: uma visita depois da espera tenta de novo.
+      falhouEm = Date.now();
+      console.error("briefing:", e instanceof Error ? `${e.name}: ${e.message}` : e);
+      return { modo: "regras", motivo: "O modelo não respondeu a tempo." } satisfies RespostaBriefing;
+    });
   }
-  memo ??= gerar().catch((e: unknown) => {
-    memo = null; // Não guardar falha: a próxima visita tenta de novo.
-    console.error("briefing:", e);
-    return { modo: "regras", motivo: "O modelo não respondeu a tempo." } satisfies RespostaBriefing;
-  });
-  return Response.json(await memo);
+  return json(await memo);
 }

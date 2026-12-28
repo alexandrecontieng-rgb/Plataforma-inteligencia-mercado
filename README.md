@@ -49,10 +49,43 @@ LIMITE_DIARIO=300                # opcional, teto de chamadas ao modelo por dia
 ```
 
 ```bash
-npm test           # motor, sinais, verificador, simulador e ferramentas
+npm test           # motor, verificador, simulador, proteção e rotas (modelo simulado)
 npm run typecheck
 npm run build
+npm run test:e2e   # navegador, em desktop e celular, contra o build de produção
+npm run verificar  # tudo acima, na ordem do CI
 ```
+
+Na primeira vez, `npx playwright install chromium` baixa o navegador dos testes de ponta a ponta.
+
+## Testes
+
+| Camada | O que cobre |
+|---|---|
+| Motor e regras | Somas fecham, base determinística, cascata do simulador, verificador de números |
+| Rotas de API | Laço de ferramentas do agente, queda para regras, limites e recusas, com o modelo simulado |
+| Ponta a ponta | As 7 telas sem erro nem rolagem lateral, prova de cálculo, simulador até o plano, cabeçalhos |
+
+O modelo é simulado nos testes de rota: eles provam a lógica em volta dele (o que roda, o que é barrado, o que cai para regras), não a qualidade do texto que ele escreve.
+
+## Segurança
+
+A demo é pública, não tem login e não guarda dado de ninguém. O que há para proteger é a chave do modelo e o custo dela.
+
+- **Chave só no servidor.** O navegador nunca fala com o modelo; fala com duas rotas próprias.
+- **Rotas só atendem a própria tela.** Pedido com origem de outro site é recusado (403).
+- **Corpo validado antes de gastar.** Formato, tamanho (64 KB) e esquema são conferidos antes de qualquer chamada paga.
+- **Limite de uso.** 12 chamadas por visitante a cada 10 minutos e um teto diário (`LIMITE_DIARIO`), com `Retry-After`.
+- **Prazo e cancelamento.** A resposta do agente tem prazo total de 90 s e para se o visitante fechar a página.
+- **Falha contida.** Erro do modelo vira mensagem genérica na tela e detalhe só no log; o briefing cai para o texto de regras e espera um minuto antes de tentar de novo.
+- **Cabeçalhos.** Política de conteúdo restrita à própria origem, sem embutir em outros sites, HSTS, `nosniff`.
+- **Ferramentas do agente só leem.** Uma instrução maliciosa na pergunta não tem o que alterar nem o que vazar.
+
+Limites conhecidos, por escolha de escopo:
+
+- O limite de uso vive na memória de cada instância. Em hospedagem que escala para várias, o teto diário não é global: defina também um teto de gasto no console do provedor do modelo.
+- A política de conteúdo permite script embutido (`'unsafe-inline'`), que o Next usa nas páginas estáticas. Fechar isso exige nonce e renderização a cada pedido.
+- Não há autenticação nem trilha de auditoria; em um produto com dados reais seriam os primeiros itens.
 
 ## Estrutura
 
@@ -64,7 +97,9 @@ src/lib/sinais.ts       detecção de sinais do briefing
 src/lib/promo.ts        simulador de promoção
 src/lib/verificador.ts  barreira entre o texto da IA e a tela
 src/lib/ferramentas.ts  ferramentas do agente
-src/app/api/            rotas que falam com o modelo
+src/lib/protecao.ts     origem, corpo e limite de uso das rotas
+src/app/api/            rotas que falam com o modelo e verificação de saúde
+e2e/                    testes de ponta a ponta
 src/app/*/page.tsx      telas
 src/components/         folha de prova, gráficos em SVG, controles
 ```
@@ -73,7 +108,7 @@ Sem biblioteca de gráficos nem de componentes: SVG e CSS escritos à mão, para
 
 ## Publicar
 
-Funciona em qualquer hospedagem de Next.js. Na Vercel: importar o repositório e, se quiser a IA ligada, definir `ANTHROPIC_API_KEY` nas variáveis de ambiente. O limite de uso do agente fica em memória, por instância; ele protege o custo da demo e não substitui autenticação.
+Funciona em qualquer hospedagem de Next.js. Na Vercel: importar o repositório e, se quiser a IA ligada, definir `ANTHROPIC_API_KEY` nas variáveis de ambiente. `/api/saude` responde à verificação de saúde da hospedagem.
 
 ## Sobre o desenho
 

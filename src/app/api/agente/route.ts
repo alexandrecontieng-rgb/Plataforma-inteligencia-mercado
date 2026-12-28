@@ -3,7 +3,8 @@ import { z } from "zod";
 import type { Fato } from "@/lib/fatos";
 import { numerosAutorizados } from "@/lib/fatos";
 import { DEFINICOES, catalogo, executar, resumir } from "@/lib/ferramentas";
-import { MODELO, claude, dentroDoLimite, ipDe, reserva, temChave } from "@/lib/ia";
+import { MODELO, claude, limiteDoModelo, reserva, temChave } from "@/lib/ia";
+import { ipDe, json, lerJson, mesmaOrigem } from "@/lib/protecao";
 import type { ChamadaFerramenta, RespostaAgente } from "@/lib/tipos-api";
 import { conferirNumeros } from "@/lib/verificador";
 
@@ -18,6 +19,10 @@ const Entrada = z.object({
 });
 
 const MAX_RODADAS = 6;
+/** 12 mensagens de até 2.000 caracteres cabem com folga; o resto é recusado antes de ser lido. */
+const MAX_CORPO = 64 * 1024;
+/** Prazo da resposta inteira, somando todas as rodadas de consulta. */
+const PRAZO_MS = 90_000;
 
 const SISTEMA = `Você é o analista comercial de uma distribuidora de bebidas no Brasil e responde a perguntas do time de vendas.
 
@@ -34,19 +39,30 @@ Responda em português do Brasil, em até três parágrafos curtos, começando p
 Catálogo da base:
 ${catalogo()}`;
 
-const falha = (erro: string, status: number) => Response.json({ ok: false, erro } satisfies RespostaAgente, { status });
+const falha = (erro: string, status: number, cabecalhos?: Record<string, string>) =>
+  json({ ok: false, erro } satisfies RespostaAgente, status, cabecalhos);
 
 /** Diz à tela se há modelo disponível, para ela escolher entre conversa livre e perguntas prontas. */
 export function GET(): Response {
-  return Response.json({ disponivel: temChave(), modelo: MODELO });
+  return json({ disponivel: temChave(), modelo: MODELO });
 }
 
 export async function POST(req: Request): Promise<Response> {
+  if (!mesmaOrigem(req)) return falha("Pedido recusado: origem não permitida.", 403);
   if (!temChave()) return falha("Esta instalação está sem chave de modelo. Use as perguntas prontas.", 503);
-  if (!dentroDoLimite(ipDe(req))) return falha("Limite de perguntas da demo atingido. Tente de novo em alguns minutos.", 429);
 
-  const corpo = Entrada.safeParse(await req.json().catch(() => null));
+  const lido = await lerJson(req, MAX_CORPO);
+  if (!lido.ok) return falha(lido.status === 413 ? "Pergunta longa demais." : "Pedido em formato inválido.", lido.status);
+  const corpo = Entrada.safeParse(lido.dados);
   if (!corpo.success) return falha("Pergunta inválida ou longa demais.", 400);
+
+  // O limite só conta pedidos que de fato vão ao modelo.
+  const permissao = limiteDoModelo.tentar(ipDe(req));
+  if (!permissao.ok) {
+    return falha("Limite de perguntas da demo atingido. Tente de novo em alguns minutos.", 429, {
+      "retry-after": String(permissao.esperarSeg),
+    });
+  }
 
   const mensagens: Mensagem[] = corpo.data.mensagens.map((m) => ({
     role: m.papel === "usuario" ? "user" : "assistant",
@@ -58,6 +74,8 @@ export async function POST(req: Request): Promise<Response> {
   const chamadas: ChamadaFerramenta[] = [];
   let n = 0;
   const novoId = () => `A${++n}`;
+  // Para de gastar se o visitante fechar a página ou se o prazo total estourar.
+  const sinal = AbortSignal.any([req.signal, AbortSignal.timeout(PRAZO_MS)]);
 
   try {
     for (let rodada = 0; rodada < MAX_RODADAS; rodada++) {
@@ -69,7 +87,7 @@ export async function POST(req: Request): Promise<Response> {
         output_config: { effort: "low" },
         tools: DEFINICOES,
         messages: mensagens,
-      });
+      }, { signal: sinal });
 
       if (r.stop_reason === "end_turn") {
         const texto = r.content
@@ -80,7 +98,7 @@ export async function POST(req: Request): Promise<Response> {
         const autorizados = Object.values(fontes).flatMap((f) => [...numerosAutorizados(f), f.titulo, f.periodo, f.recorte]);
         // Os códigos de fonte ([A1]) e de SKU não são números a conferir.
         const semCodigos = texto.replace(/\[A\d+(?:,\s*A\d+)*\]/g, "");
-        return Response.json({
+        return json({
           ok: true,
           modelo: r.model,
           texto,
@@ -111,7 +129,8 @@ export async function POST(req: Request): Promise<Response> {
     }
     return falha("A pergunta exigiu consultas demais. Tente uma pergunta mais específica.", 502);
   } catch (e) {
-    console.error("agente:", e);
+    if (req.signal.aborted) return falha("Pedido cancelado.", 499);
+    console.error("agente:", e instanceof Error ? `${e.name}: ${e.message}` : e);
     return falha("O modelo não respondeu. Tente de novo em instantes.", 502);
   }
 }
